@@ -8,7 +8,7 @@
 // readings, no random choices, no network, and the output folder is emptied
 // first so a rerun writes exactly what the first run wrote.
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDossier } from "./vendor/makefun-game.ts";
@@ -24,13 +24,15 @@ const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
 // Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output.
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-// Wipe the output folder and recreate it empty, so leftover files from an
-// earlier run can never sneak into this hand-in.
+// Empty the output folder without ever touching the folder itself: in the
+// grader the output folder is a mount point the program may not remove,
+// rename, or recreate, so only the entries inside it are cleared away.
+// The folder is made first when it does not exist yet.
 function startCleanFolder(path) {
-  if (existsSync(path)) {
-    rmSync(path, { recursive: true, force: true });
-  }
   mkdirSync(path, { recursive: true });
+  for (const entry of readdirSync(path)) {
+    rmSync(join(path, entry), { recursive: true, force: true });
+  }
 }
 
 // Copy one folder from the repository into the output folder, as it is.

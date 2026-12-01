@@ -1,96 +1,112 @@
-// The screenshot scenes behind ?shot=start|play|fuel|end. Each one plays the real rules
-// forward from a fresh world for a fixed stretch, steered by a simple autopilot (walk
-// toward the lowest ember, else under the nearest wisp; loose a bolt at the nearest
-// wisp whenever the lamp has cooled down), so the frame is what a short game really
-// looks like and the same seed always gives the same frame.
-import { FIELD, STEP } from './config.js';
-import { EVENT_OVER, EVENT_PICKUP } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// Emberkeeper — deterministic staged scenes for screenshots (?shot=).
+// Instead of the interactive loop, a scene steps the world forward with a
+// fixed-step autopilot, paints twice, and sets window.__shotReady. Every
+// choice the autopilot makes comes from the step index (a sine hash), never
+// Math.random, so the same seed always stages the same frame.
 
-const START_SECONDS = 6;
-const PLAY_SECONDS = 20;
-const FUEL_SECONDS = 46;
-const END_LIMIT_SECONDS = 600;
-const SAMPLE = 1 / 30;
+import { SCREEN_OVER, SCREEN_PLAY, STEP } from './config.js';
+import { render } from './render.js';
 
-/** The nearest wisp to the lamp, or null when the sky is clear. */
-function nearestWisp(state) {
-  let best = null;
-  let bestD = Infinity;
-  for (const wisp of state.wisps) {
-    const d = Math.hypot(wisp.x - FIELD.lampX, wisp.y - FIELD.lampY);
-    if (d < bestD) {
-      bestD = d;
-      best = wisp;
+// The autopilot: walk toward the lowest ember, else under the nearest
+// wisp; aim at the nearest wisp with a small deterministic wobble so a
+// few wisps survive; fire when a wisp is present.
+function autopilot(world) {
+  const step = world.stepIndex;
+  let targetX = null;
+  if (world.embers.length > 0) {
+    let lowest = world.embers[0];
+    for (const e of world.embers) if (e.y > lowest.y) lowest = e;
+    targetX = lowest.x;
+  } else if (world.wisps.length > 0) {
+    let nearest = world.wisps[0];
+    for (const w of world.wisps) if (w.y > nearest.y) nearest = w;
+    targetX = nearest.x;
+  }
+  let walk = 0;
+  if (targetX !== null) {
+    const d = targetX - world.keeper.x;
+    walk = d > 6 ? 1 : d < -6 ? -1 : 0;
+  }
+  let aim = { x: 640, y: 200 };
+  let hasWisp = world.wisps.length > 0;
+  if (hasWisp) {
+    let nearest = world.wisps[0];
+    for (const w of world.wisps) if (w.y > nearest.y) nearest = w;
+    aim = {
+      x: nearest.x + Math.sin(step * 0.37) * 16,
+      y: nearest.y + Math.cos(step * 0.23) * 8,
+    };
+  }
+  // Fire on ~55% of steps while a wisp is present (deterministic hash).
+  const fire = hasWisp && ((((step * 2654435761) >>> 0) % 100) < 55);
+  return { walk, aim, fire };
+}
+
+function adapter(ap) {
+  return { walkDir: () => ap.walk, firing: ap.fire, mouse: ap.aim };
+}
+
+export function runShot(name, world, ctx) {
+  if (name === 'start') {
+    // 6 s of title ambience.
+    for (let i = 0; i < 6 * 60; i++) world.update(STEP, null);
+  } else if (name === 'play') {
+    // 20 s of skilled play.
+    world.startGame();
+    for (let i = 0; i < 20 * 60; i++) {
+      world.update(STEP, adapter(autopilot(world)));
+      if (world.screen === SCREEN_OVER) break;
     }
+    // End on a lively frame: first let a few wisps gather — hold fire
+    // while they are still high, so they survive — then loose one bolt
+    // so it is mid-flight, with at least two wisps in view.
+    const visibleWisps = () => world.wisps.filter((w) => w.y > 40 && w.y < 580).length;
+    let gather = 0;
+    while (gather < 90 && world.screen === SCREEN_PLAY) {
+      if (visibleWisps() >= 3) break;
+      const lowestY = world.wisps.reduce((m, w) => Math.max(m, w.y), -Infinity);
+      if (lowestY > 300) break; // too close to the lamp: resume firing
+      const ap = autopilot(world);
+      world.update(STEP, { walkDir: () => ap.walk, firing: false, mouse: ap.aim });
+      gather++;
+    }
+    // Loose one bolt so it is mid-flight for the shot.
+    let guard = 0;
+    while (world.bolts.length === 0 && guard < 30 && world.screen === SCREEN_PLAY) {
+      const ap = autopilot(world);
+      world.update(STEP, { walkDir: () => ap.walk, firing: true, mouse: ap.aim });
+      guard++;
+    }
+    // Let the bolt travel a few steps so it reads as a streak.
+    for (let i = 0; i < 3; i++) {
+      world.update(STEP, adapter(autopilot(world)));
+      if (world.screen === SCREEN_OVER) break;
+    }
+  } else if (name === 'fuel') {
+    // Up to 46 s, stopping on the first ember catch after 25 s, so the
+    // frame shows the +25 floater and a freshly fed fuel bar.
+    world.startGame();
+    let catchesAt25 = -1;
+    for (let i = 0; i < 46 * 60; i++) {
+      if (world.stepIndex === 25 * 60) catchesAt25 = world.stats.catches;
+      world.update(STEP, adapter(autopilot(world)));
+      if (world.screen === SCREEN_OVER) break;
+      if (world.stepIndex > 25 * 60 && catchesAt25 >= 0 && world.stats.catches > catchesAt25) break;
+    }
+  } else if (name === 'end') {
+    // A keeper who never fires and never walks, until game over.
+    world.startGame();
+    const idle = { walkDir: () => 0, firing: false, mouse: { x: 640, y: 200 } };
+    for (let i = 0; i < 600 * 60; i++) {
+      world.update(STEP, idle);
+      if (world.screen === SCREEN_OVER) break;
+    }
+  } else {
+    // Unknown shot name: fall back to the title scene.
+    for (let i = 0; i < 6 * 60; i++) world.update(STEP, null);
   }
-  return best;
-}
-
-/** The lowest ember on the screen, or null when none is falling. */
-function lowestEmber(state) {
-  let best = null;
-  for (const ember of state.embers) {
-    if (best === null || ember.y > best.y) best = ember;
-  }
-  return best;
-}
-
-/**
- * One autopilot decision: where to walk (-1, 0, 1), where to aim, whether to fire.
- * `skill` 1 plays properly; lower values fire less often and wander more.
- * `step` is the simulation step, feeding a deterministic wobble (never Math.random:
- * the same seed must always stage the same frame).
- */
-function autopilot(state, skill, step) {
-  const pseudo = (salt) => {
-    const v = Math.sin((step + salt) * 12.9898) * 43758.5453;
-    return v - Math.floor(v);
-  };
-  const keeper = state.keeper;
-  const ember = lowestEmber(state);
-  const wisp = nearestWisp(state);
-  let targetX = FIELD.width / 2;
-  if (ember) targetX = ember.x;
-  else if (wisp) targetX = wisp.x;
-  const centre = keeper.x;
-  const move = targetX > centre + 10 ? 1 : targetX < centre - 10 ? -1 : 0;
-  // The pilot's aim is good, not perfect: a deterministic wobble leaves a few wisps
-  // alive for the frame instead of scattering every one the moment it appears.
-  const wobbleX = (pseudo(11) - 0.5) * 110;
-  const wobbleY = (pseudo(23) - 0.5) * 70;
-  const aim = wisp ? { x: wisp.x + wobbleX, y: wisp.y + wobbleY } : { x: FIELD.lampX, y: 160 };
-  const firing = wisp !== null && pseudo(3) < skill;
-  // The wanderer sometimes walks the wrong way on purpose.
-  const wandering = skill < 1 && pseudo(777) < 0.12;
-  return { move: wandering ? -move : move, aim, firing };
-}
-
-/**
- * Set `world` to the named scene (start, play, fuel or end; any other name is start)
- * and return the screen to draw over it and the best score to show.
- */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'fuel' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, null, false, true);
-    return { screen: SCREEN_TITLE, best: 0 };
-  }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : name === 'fuel' ? FUEL_SECONDS : PLAY_SECONDS;
-  // The play scene's pilot is good but not perfect, so a few wisps stay on screen;
-  // the fuel scene's pilot plays properly and the frame is taken just after a catch.
-  const skill = name === 'play' ? 0.55 : 1;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    // The end scene is a keeper who never fires and never walks: the wisps come
-    // for the lamp unopposed, so the game is over within seconds.
-    const pilot = name === 'end'
-      ? { move: 0, aim: { x: FIELD.lampX, y: 160 }, firing: false }
-      : autopilot(world.state, skill, index);
-    const events = world.step(STEP, pilot.move, pilot.aim, pilot.firing, false);
-    if (events & EVENT_OVER) break;
-    // The fuel scene is the moment the keeper catches an ember mid-wave.
-    if (name === 'fuel' && index > 25 * 60 && (events & EVENT_PICKUP)) break;
-  }
-  const over = world.state.over;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+  // Paint twice, then signal the screenshot helper.
+  render(ctx, world);
+  render(ctx, world);
+  window.__shotReady = true;
 }

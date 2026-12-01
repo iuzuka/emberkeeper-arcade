@@ -1,113 +1,105 @@
-// Emberkeeper — every tuning number and colour in one place. The playfield is a fixed
-// 1280x720 logical area; the renderer scales it to the window, so no rule below depends
-// on the screen size. The lighthouse stands on a rock at the bottom centre; the keeper
-// walks the shore beneath it and fires bolts of lamplight at the shadow wisps drifting
-// down from the night sky.
+// Emberkeeper — all tuning numbers and the palette in one place.
+// The field is a fixed 1280x720 logical space, scaled to the window;
+// the simulation always advances in fixed 1/60 s steps.
 
-export const FIELD = { width: 1280, height: 720, shoreY: 648, lampX: 640, lampY: 470 };
-
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
+export const FIELD_W = 1280;
+export const FIELD_H = 720;
+export const SHORE_Y = 648;
+export const LAMP = { x: 640, y: 470 };
 export const STEP = 1 / 60;
-
 export const LIVES = 3;
 
-/** The keeper: a hooded figure walking the shore, catching driftwood embers. */
+// Screens the game can be on.
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_PAUSED = 'paused';
+export const SCREEN_OVER = 'over';
+
 export const KEEPER = {
-  width: 46,
-  height: 64,
-  speed: 520,
-  /** How close an ember must come to be caught. */
-  catchRadius: 46,
+  w: 46,
+  h: 64,
+  speed: 520, // px per second along the shore
+  minX: 50,
+  maxX: 1230,
+  catchRadius: 46, // ember catch distance from the keeper's centre
 };
 
-/** A bolt of lamplight, fired from the lamp toward the aim point, bursting on arrival. */
 export const BOLT = {
-  speed: 980,
-  cooldown: 0.28,
-  burstRadius: 60,
-  points: 10,
+  speed: 980, // px per second from the lamp toward the aim point
+  cooldown: 0.28, // seconds between bolts
+  burstRadius: 60, // wisps inside the burst are scattered
+  points: 10, // points per wisp scattered
 };
 
-/** Shadow wisps: they drift down out of the sky, homing gently on the lamp. */
 export const WISP = {
   radius: 22,
-  baseSpeed: 105,
-  speedPerWave: 16,
-  speedJitter: 26,
-  /** Seconds between spawns at wave 1; shrinks each wave down to the floor. */
-  interval: 1.05,
-  intervalScale: 0.9,
-  minInterval: 0.34,
-  sway: 34,
-  /** One wisp reaching the lamp snuffs a flame. */
-  points: 10,
+  baseSpeed: 105, // px per second, wave 1
+  perWave: 16, // extra speed per wave
+  jitter: 26, // +- speed jitter per wisp
+  spawnInterval: 1.05, // seconds between spawns, wave 1
+  spawnShrink: 0.9, // interval multiplier per wave
+  spawnFloor: 0.34, // fastest spawn interval
+  snuffRadius: 52, // reaching this close to the lamp snuffs a flame
 };
 
-/** Driftwood embers: glowing logs that fall slowly; catch one to feed the lamp. */
 export const EMBER = {
   radius: 15,
-  speed: 72,
-  speedJitter: 18,
-  interval: 2.6,
-  intervalJitter: 1.2,
-  points: 25,
-  fuel: 20,
+  fallSpeed: 72, // px per second
+  spawnInterval: 2.6, // seconds between ember spawns (jittered)
+  points: 25, // points per ember caught
+  fuel: 20, // fuel restored per ember caught
 };
 
-/** The lamp's fuel: it drains all the time; embers refill it. Empty means dark: game over. */
 export const FUEL = {
   max: 100,
   start: 70,
-  drainPerSecond: 1.5,
-  lowWarn: 25,
+  drain: 1.5, // per second while playing
+  low: 25, // below this the fuel bar warns
 };
 
-/** Waves: each wave sends a quota of wisps; clear them all and the next wave begins. */
 export const WAVE = {
-  baseQuota: 6,
-  quotaPerWave: 4,
-  clearBonus: 50,
-  max: 99,
+  baseQuota: 6, // wave 1 wisps
+  perWave: 4, // extra wisps per wave
+  clearBonus: 50, // points per wave number on a clear
 };
 
-/** Stars are placed once per world, from the seeded random, so every seed has its own sky. */
 export const STARS = 110;
-
-export const PALETTE = {
-  skyTop: '#0b1026',
-  skyMid: '#16204a',
-  skyLow: '#2a2f5e',
-  sea: '#101a33',
-  seaLine: '#274b7a',
-  moon: '#f4ead2',
-  moonGlow: 'rgba(244, 234, 210, 0.25)',
-  rock: '#3a3348',
-  rockDark: '#2b2536',
-  tower: '#e8e2d4',
-  towerStripe: '#c94f43',
-  lampGlow: 'rgba(255, 214, 120, 0.35)',
-  lampCore: '#ffd678',
-  beam: 'rgba(255, 226, 150, 0.20)',
-  keeper: '#7fb069',
-  keeperHood: '#4e7a45',
-  keeperLantern: '#ffd678',
-  wisp: '#241d33',
-  wispGlow: 'rgba(150, 110, 255, 0.30)',
-  wispEye: '#c9a7ff',
-  ember: '#ff9a3d',
-  emberGlow: 'rgba(255, 154, 61, 0.45)',
-  bolt: '#ffe9a8',
-  boltCore: '#fff7d6',
-  panel: 'rgba(16, 20, 38, 0.82)',
-  panelEdge: '#4a5578',
-  text: '#f2ead8',
-  muted: '#9aa3c0',
-  danger: '#ff6b5e',
-  fuel: '#ffb347',
-  fuelLow: '#ff6b5e',
-};
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'emberkeeper.best';
+
+// Night-sea palette.
+export const PALETTE = {
+  skyTop: '#070d24',
+  skyMid: '#12224e',
+  skyHorizon: '#1d3568',
+  star: '#cfe3ff',
+  moon: '#f4ead0',
+  moonCrater: '#d9cba6',
+  sea: '#0d2c4b',
+  seaDeep: '#081d33',
+  seaRipple: '#2a6a8f',
+  sand: '#3a2f22',
+  sandEdge: '#6b5636',
+  rock: '#221f2b',
+  rockEdge: '#3a3348',
+  tower: '#f2e3c6',
+  towerShade: '#d9c49a',
+  stripe: '#b03a2e',
+  roof: '#8e2f26',
+  gallery: '#2c2438',
+  lampGlow: '#ffd76a',
+  lampCore: '#fff3c4',
+  beam: '255, 215, 106',
+  keeperCloak: '#2c2350',
+  keeperTrim: '#6b5aa8',
+  keeperFace: '#f0c98f',
+  wisp: '#6f5bb5',
+  wispCore: '#b7a8ff',
+  wispEye: '#e8f4ff',
+  ember: '#ff9a3c',
+  emberCore: '#ffd76a',
+  bolt: '#ffe9a8',
+  hud: '#f5ead0',
+  hudDim: '#9fb0d8',
+  danger: '#ff5a4e',
+  panel: 'rgba(8, 12, 32, 0.82)',
+};

@@ -1,91 +1,110 @@
-// Keyboard and mouse: the keeper walks with Left/Right (or A/D), the lamp is aimed with
-// the mouse, and a bolt is fired with a click or by holding Space. P or Escape pauses.
-// The canvas is scaled to the window, so mouse positions are mapped back to the fixed
-// 1280x720 playfield before anything reads them.
+// Input: keyboard walking, mouse aim, click / Space to fire, P or Escape
+// to pause. One-shot actions (confirm / pause) are queued once per press
+// and consumed by the main loop, so a held key never double-triggers.
 
-import { FIELD } from './config.js';
+import { FIELD_W, FIELD_H } from './config.js';
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+export const ACTION_CONFIRM = 'confirm';
+export const ACTION_PAUSE = 'pause';
 
-const KEY_LEFT = new Set(['ArrowLeft', 'a', 'A']);
-const KEY_RIGHT = new Set(['ArrowRight', 'd', 'D']);
-const KEY_FIRE = new Set([' ']);
-const KEY_CONFIRM = new Set([' ', 'Enter']);
-const KEY_PAUSE = new Set(['p', 'P', 'Escape']);
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.mouse = { x: 640, y: 200, down: false };
+    this.spaceHeld = false;
+    this._actions = [];
 
-export function createInput(canvas) {
-  const keys = new Set();
-  let mouse = { x: FIELD.lampX, y: 200 };
-  let mouseDown = false;
-  let actions = 0;
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.spaceHeld = true;
+        this._actions.push(ACTION_CONFIRM);
+      } else if (e.code === 'KeyP' || e.code === 'Escape') {
+        this._actions.push(ACTION_PAUSE);
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+      }
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') this.spaceHeld = false;
+      this.keys.delete(e.code);
+    });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.spaceHeld = false;
+      this.mouse.down = false;
+    });
 
-  function toField(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
+    canvas.addEventListener('mousemove', (e) => {
+      const p = this._toLogical(e.clientX, e.clientY);
+      this.mouse.x = p.x;
+      this.mouse.y = p.y;
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      const p = this._toLogical(e.clientX, e.clientY);
+      this.mouse.x = p.x;
+      this.mouse.y = p.y;
+      this.mouse.down = true;
+      this._actions.push(ACTION_CONFIRM);
+    });
+    window.addEventListener('mouseup', () => {
+      this.mouse.down = false;
+    });
+
+    // Touch: drag to aim, tap to fire / confirm.
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      const p = this._toLogical(t.clientX, t.clientY);
+      this.mouse.x = p.x;
+      this.mouse.y = p.y;
+      this.mouse.down = true;
+      this._actions.push(ACTION_CONFIRM);
+    }, { passive: false });
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      const p = this._toLogical(t.clientX, t.clientY);
+      this.mouse.x = p.x;
+      this.mouse.y = p.y;
+    }, { passive: false });
+    canvas.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      this.mouse.down = false;
+    }, { passive: false });
+  }
+
+  // Client pixels -> logical field coordinates.
+  _toLogical(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
     return {
-      x: ((clientX - rect.left) / rect.width) * FIELD.width,
-      y: ((clientY - rect.top) / rect.height) * FIELD.height,
+      x: ((clientX - r.left) * FIELD_W) / Math.max(1, r.width),
+      y: ((clientY - r.top) * FIELD_H) / Math.max(1, r.height),
     };
   }
 
-  window.addEventListener('keydown', (event) => {
-    if (KEY_CONFIRM.has(event.key) || KEY_FIRE.has(event.key)) event.preventDefault();
-    if (event.repeat) return;
-    keys.add(event.key);
-    if (KEY_CONFIRM.has(event.key)) actions |= ACTION_CONFIRM;
-    if (KEY_PAUSE.has(event.key)) actions |= ACTION_PAUSE;
-  });
-  window.addEventListener('keyup', (event) => keys.delete(event.key));
-  window.addEventListener('blur', () => keys.clear());
+  // -1 left, +1 right, 0 still. Left/Right arrows or A/D.
+  walkDir() {
+    const left = this.keys.has('ArrowLeft') || this.keys.has('KeyA');
+    const right = this.keys.has('ArrowRight') || this.keys.has('KeyD');
+    return (right ? 1 : 0) - (left ? 1 : 0);
+  }
 
-  canvas.addEventListener('mousemove', (event) => {
-    mouse = toField(event.clientX, event.clientY);
-  });
-  canvas.addEventListener('mousedown', (event) => {
-    mouse = toField(event.clientX, event.clientY);
-    mouseDown = true;
-    actions |= ACTION_CONFIRM;
-  });
-  window.addEventListener('mouseup', () => {
-    mouseDown = false;
-  });
-  // A tap on a touch screen aims and fires at once.
-  canvas.addEventListener('touchstart', (event) => {
-    const touch = event.touches[0];
-    mouse = toField(touch.clientX, touch.clientY);
-    mouseDown = true;
-    actions |= ACTION_CONFIRM;
-    event.preventDefault();
-  }, { passive: false });
-  canvas.addEventListener('touchend', () => {
-    mouseDown = false;
-  });
+  // Hold to fire: mouse button held, or Space held.
+  get firing() {
+    return this.mouse.down || this.spaceHeld;
+  }
 
-  return {
-    /** -1, 0 or 1: which way the keeper walks this frame. */
-    direction() {
-      let dir = 0;
-      for (const key of keys) {
-        if (KEY_LEFT.has(key)) dir -= 1;
-        if (KEY_RIGHT.has(key)) dir += 1;
-      }
-      return Math.max(-1, Math.min(1, dir));
-    },
-    /** Where the lamp is aimed, in playfield coordinates. */
-    aim() {
-      return mouse;
-    },
-    /** True while the fire button (click or Space) is held. */
-    firing() {
-      if (mouseDown) return true;
-      for (const key of keys) if (KEY_FIRE.has(key)) return true;
-      return false;
-    },
-    /** One-shot actions since the last call; each is reported once. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  // Take one queued action of this name, if any was pressed since the
+  // last check. Returns true only once per press.
+  takeAction(name) {
+    const i = this._actions.indexOf(name);
+    if (i === -1) return false;
+    this._actions.splice(i, 1);
+    return true;
+  }
 }
